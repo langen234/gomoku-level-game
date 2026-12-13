@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 离线自测（不进入游戏流程）</title>
+<style>
+  :root { --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; font-family: var(--font); background: #f5f1e8; color: #2b2620; line-height: 1.6; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 17px; margin: 26px 0 10px; }
+  p.note { color: #7a7064; font-size: 13px; margin: 4px 0 18px; }
+  .panel { background: #fff; border: 1px solid #ddd4c5; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-bottom: 12px; }
+  label { display: flex; flex-direction: column; font-size: 13px; font-weight: 600; gap: 4px; }
+  input { font: inherit; padding: 8px 10px; border: 1px solid #ddd4c5; border-radius: 7px; min-width: 120px; }
+  button { font: inherit; font-size: 15px; padding: 10px 20px; border: 1px solid #8a5a2b; border-radius: 8px; background: #8a5a2b; color: #fff; cursor: pointer; transition: filter .15s, transform .06s; }
+  button:hover:not(:disabled) { filter: brightness(.93); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: .45; filter: grayscale(1); cursor: not-allowed; }
+  .progress-outer { height: 14px; background: #e8e0d2; border-radius: 8px; overflow: hidden; margin: 14px 0 6px; }
+  .progress-inner { height: 100%; width: 0; background: linear-gradient(90deg, #8a5a2b, #c28a4e); transition: width .12s linear; }
+  .status { font-size: 13px; color: #7a7064; min-height: 20px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; background: #fff; }
+  th, td { border: 1px solid #ddd4c5; padding: 7px 9px; text-align: center; }
+  th { background: #f0e8d8; font-weight: 700; }
+  td.rowhead { text-align: left; background: #f7f2e8; font-weight: 700; white-space: nowrap; }
+  .empty { color: #aaa; }
+  .table-scroll { overflow-x: auto; }
+  .warn { background: #fff3cd; color: #7a5600; border-left: 3px solid #d1a800; padding: 10px 14px; font-size: 13px; border-radius: 6px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AI 离线自测 · 相邻关卡对打</h1>
+  <p class="note">独立诊断页面，不出现在正常游戏界面、不影响对局存档。AI 与 AI 对打产出胜率矩阵与性能数据，供难度重调参考。</p>
+
+  <div class="panel">
+    <div class="row">
+      <label>随机种子（固定可复现）
+        <input id="seed" type="number" value="20261212" step="1">
+      </label>
+      <label>虚拟时钟步进 ms（搜索截止节奏）
+        <input id="tick" type="number" value="500" step="10" min="1">
+      </label>
+      <label>单步时限 ms（浅截止对照）
+        <input id="limit" type="number" value="100" step="10" min="10">
+      </label>
+      <button id="startBtn" type="button">开始自测</button>
+    </div>
+    <div class="progress-outer"><div id="progressBar" class="progress-inner"></div></div>
+    <div id="status" class="status">就绪。默认种子 20261212、步进 500ms、时限 100ms（浅截止对照）；固定这三项重跑结果一致。</div>
+    <div class="warn">局数分档：L1–L4 每对 40 局、L5–L6 每对 20 局、涉及 L7 每对 10 局，共 190 局。深度搜索较慢，每 200ms 让出一次主线程，页面不会卡死。</div>
+  </div>
+
+  <div class="panel">
+    <h2>7×7 胜率矩阵（行视角对列视角，%）</h2>
+    <div class="table-scroll"><table id="matrixTable"></table></div>
+    <p class="note">单元格 (i,j) 表示关卡 i 对关卡 j 的得分率（胜计 1、和计 0.5）；对角线为 “—”，未对打的跨级组合为 “—”。</p>
+  </div>
+
+  <div class="panel">
+    <h2>每关平均手数 / 平均单步耗时</h2>
+    <div class="table-scroll"><table id="levelTable"></table></div>
+  </div>
+
+  <div class="panel">
+    <h2>优化前后对比（实测）</h2>
+    <div class="table-scroll"><table id="benchTable"></table></div>
+    <p class="note">同一批固定种子生成的中局局面、深度 1、同一份核心代码实测平均，非估算（浏览器端为免卡顿用深度 1；深度 2 的对照数据见《AI 参数调优实测报告.md》，由 Node 离线实测）。</p>
+  </div>
+</div>
+
+<script src="game.js"></script>
+<script src="ai.js"></script>
+<script src="selftest-core.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var names = ['', '随机小兵', '新手', '学徒', '熟练', '老手', '高手', '大师'];
+
+  function renderMatrix(matrix) {
+    var h = '<thead><tr><th class="rowhead">行 \\ 列</th>';
+    for (var c = 1; c <= 7; c++) h += '<th>L' + c + '</th>';
+    h += '</tr></thead><tbody>';
+    for (var r = 1; r <= 7; r++) {
+      h += '<tr><td class="rowhead">L' + r + '</td>';
+      for (var k = 1; k <= 7; k++) {
+        if (r === k) { h += '<td class="empty">—</td>'; continue; }
+        var v = matrix[r - 1][k - 1];
+        h += '<td>' + (v === null ? '<span class="empty">—</span>' : v.toFixed(1)) + '</td>';
+      }
+      h += '</tr>';
+    }
+    $('matrixTable').innerHTML = h + '</tbody>';
+  }
+
+  function renderLevels(rows) {
+    var h = '<thead><tr><th>关卡</th><th>名称</th><th>参与局数</th><th>平均手数</th><th>平均单步耗时 ms</th><th>统计步数</th></tr></thead><tbody>';
+    rows.forEach(function (p) {
+      h += '<tr><td class="rowhead">L' + p.level + '</td><td>' + names[p.level] + '</td><td>' + p.games +
+        '</td><td>' + p.avgPlies.toFixed(2) + '</td><td>' + p.avgStepMs.toFixed(3) +
+        '</td><td>' + p.steps + '</td></tr>';
+    });
+    $('levelTable').innerHTML = h + '</tbody>';
+  }
+
+  function renderBench(rows) {
+    var h = '<thead><tr><th>阶段</th><th>深度</th><th>局面数</th><th>平均展开节点</th><th>平均耗时 ms</th><th>置换表命中</th></tr></thead><tbody>';
+    rows.forEach(function (r) {
+      h += '<tr><td class="rowhead">' + r.name + '</td><td>' + r.depth + '</td><td>' + r.positions +
+        '</td><td>' + r.avgNodes.toLocaleString() + '</td><td>' + r.avgMs.toFixed(2) +
+        '</td><td>' + r.ttHits + '</td></tr>';
+    });
+    $('benchTable').innerHTML = h + '</tbody>';
+  }
+
+  function run() {
+    var seed = parseInt($('seed').value, 10) || 20261212;
+    var tick = parseInt($('tick').value, 10) || 2;
+    var limit = parseInt($('limit').value, 10) || 300;
+    $('startBtn').disabled = true;
+    $('matrixTable').innerHTML = '';
+    $('levelTable').innerHTML = '';
+    $('benchTable').innerHTML = '';
+
+    var ST = window.GomokuSelfTest;
+    ST.installSeed(seed);
+    ST.installClock(tick);
+
+    var schedule = ST.buildSchedule();
+    var results = [];
+    var idx = 0;
+    var lastYield = ST.realNow();
+
+    function finish() {
+      var summary = ST.summarize(results);
+      renderMatrix(summary.matrix);
+      renderLevels(summary.perLevel);
+      var bench = ST.runBenchmark({ depth: 1, positions: 5 });
+      renderBench(bench);
+      ST.restoreClock();
+      ST.restoreRandom();
+      $('startBtn').disabled = false;
+      $('status').textContent = '完成：共 ' + summary.totalGames + ' 局。同一种子 ' + seed + '、步进 ' + tick + 'ms 重跑结果一致。';
+    }
+
+    function step() {
+      if (idx >= schedule.length) { finish(); return; }
+      var job = schedule[idx];
+      var r = ST.playOneGame(job.blackLevel, job.whiteLevel, { limit: limit, capture: true });
+      results.push(r);
+      idx++;
+      var pct = Math.round(idx / schedule.length * 100);
+      $('progressBar').style.width = pct + '%';
+      $('status').textContent = '进行中 ' + idx + ' / ' + schedule.length + ' 局（' + pct + '%）· 当前 ' +
+        job.pair + ' 第 ' + job.index + '/' + job.total + ' 局 · 结果 ' +
+        (r.winner === 'draw' ? '和棋' : '第 ' + (r.winner === 'black' ? job.blackLevel : job.whiteLevel) + ' 关胜') +
+        ' · ' + r.plies + ' 手';
+      if (ST.realNow() - lastYield >= 200) {
+        lastYield = ST.realNow();
+        setTimeout(step, 0);
+      } else {
+        step();
+      }
+    }
+
+    setTimeout(step, 0);
+  }
+
+  $('startBtn').addEventListener('click', run);
+})();
+</script>
+</body>
+</html>

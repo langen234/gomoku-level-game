@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GOMOKU LEVEL GAME</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 右上角主题切换：与设置里的棋盘主题联动，写入 gomoku_settings.theme -->
+  <button id="themeToggleBtn" class="theme-toggle" type="button" title="切换深色 / 浅色主题">
+    <span id="themeToggleIcon">☀</span><span id="themeToggleText">浅色</span>
+  </button>
+
+  <div id="app">
+    <header class="app-header">
+      <h1>GOMOKU LEVEL GAME</h1>
+    </header>
+
+    <!-- ========== 视图 1：首页 / 新对局 ========== -->
+    <section id="view-home" class="view">
+      <div class="card home-card">
+        <h2>开始对局</h2>
+
+        <div class="form-row">
+          <label>模式</label>
+          <div class="mode-switch">
+            <label class="radio-label"><input id="modeGauntlet" type="radio" name="mode" value="gauntlet" checked> 闯关（主模式）</label>
+            <label class="radio-label"><input id="modePractice" type="radio" name="mode" value="practice"> 自由练习</label>
+          </div>
+          <span class="hint">闯关从第 1 关打起，赢一关进一关；自由练习只能选已解锁关卡</span>
+        </div>
+
+        <div class="form-row">
+          <label for="playerName">玩家名</label>
+          <input id="playerName" type="text" maxlength="10" placeholder="1–10 个字，例如：张三" autocomplete="off">
+          <span class="hint">最多 10 字；不能与已有未完成存档重名</span>
+        </div>
+
+        <div id="practiceFields" class="practice-fields hidden">
+          <div class="form-row">
+            <label for="levelSelect">练习关卡</label>
+            <select id="levelSelect">
+              <option value="1">1 · 随机小兵 —— 只在棋子附近落子，适合熟悉棋盘</option>
+              <option value="2">2 · 新手 —— 候选点里随手挑，会连五、也会堵你的连五</option>
+              <option value="3">3 · 学徒 —— 会看棋形并堵你的活三，但偶尔不选最优着</option>
+              <option value="4">4 · 熟练 —— 更稳的贪心选点，失误更少</option>
+              <option value="5">5 · 老手 —— 三层搜索 + αβ 剪枝，候选收窄</option>
+              <option value="6">6 · 高手 —— 四层迭代加深 + 置换表</option>
+              <option value="7">7 · 大师 —— VCF 冲四杀 + 六层搜索</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="firstPlayer">先手</label>
+            <select id="firstPlayer">
+              <option value="player">玩家先（执黑）</option>
+              <option value="ai">电脑先（执白）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button id="startBtn" class="btn btn-primary" type="button">开始闯关</button>
+          <button id="mapBtn" class="btn btn-secondary" type="button">关卡地图</button>
+          <button id="continueBtn" class="btn btn-secondary hidden" type="button">继续未完成的对局</button>
+          <button id="toRecordsBtn" class="btn btn-secondary" type="button">查看战绩</button>
+        </div>
+
+        <details class="settings" open>
+          <summary>设置（写入 gomoku_settings / gomoku_progress）</summary>
+          <div class="settings-grid">
+            <label>棋盘主题
+              <select id="themeSelect">
+                <option value="wood">经典木色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+            <label class="checkbox-label"><input id="showCoord" type="checkbox" checked> 显示坐标</label>
+            <label class="checkbox-label"><input id="sound" type="checkbox"> 音效（落子 / 胜利 / 失败）</label>
+          </div>
+        </details>
+
+        <p class="note">闯关：从第 1 关起，赢一关进一关；每轮只有 1 条命，输一局即本轮结束并清零。刷新页面会自动恢复到当前关卡与当前对局。通关或失败后保留历史最高关卡与最快通关用时。</p>
+      </div>
+    </section>
+
+    <!-- ========== 视图 2：关卡地图 ========== -->
+    <section id="view-map" class="view hidden">
+      <div class="card map-card">
+        <div class="map-head">
+          <div>
+            <h2>关卡地图</h2>
+            <p id="mapMeta" class="map-meta">—</p>
+          </div>
+          <div class="map-status">
+            <div id="mapHearts" class="hearts">♥ ♥ ♥</div>
+          </div>
+        </div>
+        <ol id="levelMap" class="level-map"></ol>
+        <div class="btn-row center">
+          <button id="mapEnterBtn" class="btn btn-primary" type="button">进入当前关卡</button>
+          <button id="mapHomeBtn" class="btn btn-secondary" type="button">返回首页</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 视图 3：对局页 ========== -->
+    <section id="view-game" class="view hidden">
+      <div class="game-layout">
+        <div class="card game-main">
+          <div id="gameInfo" class="info-bar"></div>
+          <div class="board-wrap">
+            <canvas id="board" width="576" height="576" aria-label="15乘15五子棋棋盘"></canvas>
+          </div>
+          <div id="turnTip" class="turn-tip"></div>
+          <div id="gauntletResult" class="gauntlet-result hidden">
+            <p id="gauntletResultText"></p>
+            <div class="btn-row center">
+              <button id="retryBtn" class="btn btn-primary" type="button">重试本关</button>
+              <button id="restartBtn" class="btn btn-secondary" type="button">回到第 1 关重新开始</button>
+            </div>
+          </div>
+          <div class="btn-row center">
+            <button id="undoBtn" class="btn btn-secondary" type="button">悔棋（限 1 次，回退两手）</button>
+            <button id="resignBtn" class="btn btn-danger" type="button">认输</button>
+            <button id="backBtn" class="btn btn-secondary" type="button">返回首页</button>
+          </div>
+          <div id="replayBar" class="replay-bar hidden">
+            <span id="replayStatus" class="replay-status">回放模式</span>
+            <button id="replayPrev" class="btn btn-small" type="button">上一步</button>
+            <button id="replayNext" class="btn btn-small" type="button">下一步</button>
+            <button id="replayAuto" class="btn btn-small" type="button">自动播放</button>
+            <button id="replayExit" class="btn btn-small" type="button">退出回放</button>
+          </div>
+        </div>
+        <aside class="card game-side">
+          <h3>对局信息</h3>
+          <ul class="info-list">
+            <li>当前回合：<span id="infoTurn">—</span></li>
+            <li>手数：<span id="infoMoves">0</span></li>
+            <li>用时：<span id="infoTime">00:00</span></li>
+            <li>结果：<span id="infoResult">进行中</span></li>
+          </ul>
+          <h3>最近落子</h3>
+          <ol id="recentMoves" class="recent-moves"><li>暂无落子</li></ol>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ========== 视图 4：结算页 ========== -->
+    <section id="view-settlement" class="view hidden">
+      <div class="card settlement-card">
+        <h2 id="settlementTitle">本轮结算</h2>
+        <div id="settlementBody" class="settlement-body"></div>
+        <div class="btn-row center">
+          <button id="settlementMainBtn" class="btn btn-primary" type="button">从第 1 关重来</button>
+          <button id="settlementHomeBtn" class="btn btn-secondary hidden" type="button">返回首页</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 视图 5：战绩页 ========== -->
+    <section id="view-records" class="view hidden">
+      <div class="card">
+        <div class="records-head">
+          <h2>对局战绩</h2>
+          <button id="recordsBack" class="btn btn-secondary" type="button">返回首页</button>
+        </div>
+
+        <div id="stats" class="stats"></div>
+
+        <div class="filters">
+          <label>记录视图
+            <select id="recordView">
+              <option value="games">逐局列表</option>
+              <option value="runs">闯关记录（按轮次）</option>
+            </select>
+          </label>
+          <label>模式
+            <select id="filterMode">
+              <option value="all">全部模式</option>
+              <option value="gauntlet">闯关</option>
+              <option value="practice">自由练习</option>
+            </select>
+          </label>
+          <label>关卡
+            <select id="filterLevel">
+              <option value="all">全部关卡</option>
+              <option value="1">1 · 随机小兵</option>
+              <option value="2">2 · 新手</option>
+              <option value="3">3 · 学徒</option>
+              <option value="4">4 · 熟练</option>
+              <option value="5">5 · 老手</option>
+              <option value="6">6 · 高手</option>
+              <option value="7">7 · 大师</option>
+            </select>
+          </label>
+          <label>结果
+            <select id="filterResult">
+              <option value="all">全部结果</option>
+              <option value="playing">进行中</option>
+              <option value="playerWin">玩家胜</option>
+              <option value="aiWin">电脑胜</option>
+              <option value="draw">和棋</option>
+            </select>
+          </label>
+          <label>玩家名搜索
+            <input id="searchName" type="text" placeholder="包含匹配" autocomplete="off">
+          </label>
+        </div>
+
+        <div id="gamesTableWrap" class="table-wrap">
+          <table class="records-table">
+            <thead>
+              <tr>
+                <th>玩家</th><th>模式</th><th>关卡</th><th>先手</th><th>结果</th>
+                <th>手数</th><th>用时</th><th>开始时间</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="recordsBody"></tbody>
+          </table>
+        </div>
+
+        <div id="runsTableWrap" class="table-wrap hidden">
+          <table class="records-table">
+            <thead>
+              <tr>
+                <th>轮次 ID</th><th>玩家</th><th>到达关卡</th><th>用时</th>
+                <th>胜 / 负 / 和</th><th>开始时间</th><th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="runsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 关卡介绍卡（模态） -->
+  <div id="introModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+    <div class="modal-card">
+      <p class="modal-eyebrow" id="introEyebrow">关卡介绍</p>
+      <h2 id="introTitle">第 1 关 · 随机小兵</h2>
+      <p id="introDesc" class="intro-desc"></p>
+      <p id="introTip" class="intro-tip"></p>
+      <div class="btn-row center">
+        <button id="introStartBtn" class="btn btn-primary" type="button">开始本关</button>
+        <button id="introCancelBtn" class="btn btn-secondary" type="button">稍后再说</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="storageBanner" class="banner hidden">
+    本地存储不可用（隐私模式或容量超限），已自动切换为内存存储：本次操作仍可进行，但刷新页面后数据可能丢失。
+  </div>
+  <div id="globalToast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- 胜负反馈：纯 CSS 动效，1.2 秒后由脚本转入结算，不使用 alert -->
+  <div id="winBanner" class="feedback-win hidden" role="status" aria-live="polite">
+    <span class="fb-icon">✦</span><span id="winBannerText">五子连珠 · 胜利！</span>
+  </div>
+  <div id="loseOverlay" class="feedback-lose hidden" role="status" aria-live="polite">
+    <div class="feedback-lose-card">
+      <span class="fb-icon">✕</span>
+      <div id="loseOverlayText" class="feedback-lose-title">本局失利</div>
+      <div class="feedback-lose-sub">即将进入结算…</div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+  <script src="ai.js"></script>
+  <script src="store.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
